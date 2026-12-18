@@ -81,7 +81,8 @@ matched one of the locators.
 
 A batch says which URIs changed and nothing about their content. The observer
 calls `read` for the ones it cares about. Locators are matched against URIs as
-segment globs: `*` matches within one path segment, `**` matches any depth.
+segment globs: `*` stands for exactly one whole path segment, and a final `**`
+for one or more.
 
 The stream ends when the caller cancels. Nothing is replayed: an observer sees
 changes from the moment it subscribed.
