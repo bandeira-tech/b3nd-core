@@ -62,6 +62,14 @@ refuse others. What a node does with an accepted output is its role: a store
 persists it, an audit node appends it, a forwarder passes it on, a sender hands
 it to an outside service.
 
+There is no delete. A sender cannot make a node forget an output, and cannot
+check that it has. Removing is therefore an agreement between the parties, and
+it travels through `receive` like everything else: an output that both sides
+read as "stop serving this URI". It can be a payload that nullifies the URI (the
+`b3nd-save` stores take `[uri, null]` that way in process), a URI whose scheme
+or path means retraction, or whatever the protocol built on top defines. The
+most a caller can then observe is that a `read` misses.
+
 ### 2.2 `read`
 
 The caller hands over a list of locators (section 3). The node answers with
@@ -168,6 +176,7 @@ Each of these is deliberately outside, and has an owner.
 | URI schemes and path layout                    | the protocol built on top                            |
 | Locator grammar (listing, filtering, paging)   | the executing node; the `b3nd-save` stores share one |
 | Payload format and meaning                     | the application and the protocol built on top        |
+| Removing an output                             | the parties: an agreement carried by `receive` (2.1) |
 | Identity, signatures, encryption, access rules | `b3nd-canon` and the protocols that use it           |
 | Where and how data is stored                   | the node operator                                    |
 | Ordering and agreement between nodes           | the protocol built on top                            |
@@ -199,9 +208,9 @@ conformance runner under `b3nd-move/conformance/`.
    it. A local caller can wait on the operation handle; over HTTP an operator
    can now choose an answer that waits (`b3nd-move`, `ack: "settled"`). The
    protocol should say which of the two `accepted` means.
-3. **Deleting.** The `b3nd-save` stores delete on `receive([[uri, null]])`. Is
-   that part of the protocol, or a convention of one family of nodes? The HTTP
-   binding can now carry it (`b3nd-move`, unreleased); the question stands.
+3. _Settled._ Deleting is not an operation of the protocol and no binding
+   carries one. It is an agreement between the parties, sent through `receive`
+   (section 2.1). The number is kept so the others do not move.
 4. **The shape of a miss.** `undefined` in process, `null` over HTTP. One should
    be chosen.
 5. **Observing from a point in the past.** There is no cursor, so an observer
