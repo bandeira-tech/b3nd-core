@@ -92,10 +92,10 @@ changes from the moment it subscribed.
 }
 ```
 
-`resources` lists the URI prefixes the node serves under each operation. It is
-the discovery surface: a caller reads it to learn where it may write, read or
-subscribe. A node that serves a prefix for reading only says so by listing it
-under `read` alone.
+`resources` lists the URI patterns the node serves under each operation, matched
+as in 2.3 (`**` alone means any URI). It is the discovery surface: a caller
+reads it to learn where it may write, read or subscribe. A node that serves a
+pattern for reading only says so by listing it under `read` alone.
 
 `status` is what makes something a node. A thing that only receives, only reads
 or only observes is still a node as long as it also answers `status`.
