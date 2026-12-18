@@ -219,3 +219,13 @@ conformance runner under `b3nd-move/conformance/`.
    although the caller caused it. The stores now mark them with a code and the
    HTTP binding answers `400` (unreleased). The other transports still report a
    failure.
+7. **A locator grammar from a standard.** The `b3nd-save` stores share a pattern
+   syntax of their own (`?`, `*`, `**`). A spike there (branch
+   `spike/uri-template-locators`) reads an RFC 6570 URI Template with a variable
+   left out as a query: `…/users/alice/notes/{id}` names every note of one user,
+   and the same template builds the URI on `receive`. It is not part of this
+   draft. It would change little here: section 3 already treats a locator as
+   opaque, and `{` and `}` cannot appear in a URI, so a template passes through
+   every node that does not execute it and is never mistaken for a URI. What is
+   open is whether `observe` and `status().resources` should match templates
+   too, and whether the template then replaces the wildcards of 2.3.
