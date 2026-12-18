@@ -182,7 +182,9 @@ conformance runner under `b3nd-move/conformance/`.
 2. **What `accepted: true` promises.** Stored, or accepted for storing? Applied
    as a whole batch, or output by output? Today the reference `Rig` answers once
    its programs have accepted an output and before its connections have stored
-   it, so a caller that needs certainty reads the output back.
+   it. A local caller can wait on the operation handle; over HTTP an operator
+   can now choose an answer that waits (`b3nd-move`, `ack: "settled"`). The
+   protocol should say which of the two `accepted` means.
 3. **Deleting.** The `b3nd-save` stores delete on `receive([[uri, null]])`. Is
    that part of the protocol, or a convention of one family of nodes?
 4. **The shape of a miss.** `undefined` in process, `null` over HTTP. One should
