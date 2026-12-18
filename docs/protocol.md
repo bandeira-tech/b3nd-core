@@ -186,7 +186,8 @@ conformance runner under `b3nd-move/conformance/`.
    can now choose an answer that waits (`b3nd-move`, `ack: "settled"`). The
    protocol should say which of the two `accepted` means.
 3. **Deleting.** The `b3nd-save` stores delete on `receive([[uri, null]])`. Is
-   that part of the protocol, or a convention of one family of nodes?
+   that part of the protocol, or a convention of one family of nodes? The HTTP
+   binding can now carry it (`b3nd-move`, unreleased); the question stands.
 4. **The shape of a miss.** `undefined` in process, `null` over HTTP. One should
    be chosen.
 5. **Observing from a point in the past.** There is no cursor, so an observer
