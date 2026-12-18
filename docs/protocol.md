@@ -97,6 +97,9 @@ as in 2.3 (`**` alone means any URI). It is the discovery surface: a caller
 reads it to learn where it may write, read or subscribe. A node that serves a
 pattern for reading only says so by listing it under `read` alone.
 
+A binding may add fields of its own to this answer. The HTTP binding adds
+`wire`, naming the binding and the body codec the endpoint speaks.
+
 `status` is what makes something a node. A thing that only receives, only reads
 or only observes is still a node as long as it also answers `status`.
 
