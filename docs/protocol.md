@@ -177,8 +177,11 @@ conformance runner under `b3nd-move/conformance/`.
 
 ## 8. Open in draft 0
 
-1. **Versioning.** A node has no way to say which draft of this protocol, or
-   which wire codec, it speaks.
+1. **Versioning.** A released node has no way to say which draft of this
+   protocol, or which wire codec, it speaks. Over HTTP, `b3nd-move` now adds a
+   `wire` object to `status()` (unreleased). The other transports do not, and
+   nothing yet says what a caller should do when it does not recognise the
+   answer.
 2. **What `accepted: true` promises.** Stored, or accepted for storing? Applied
    as a whole batch, or output by output? Today the reference `Rig` answers once
    its programs have accepted an output and before its connections have stored
@@ -192,5 +195,7 @@ conformance runner under `b3nd-move/conformance/`.
    be chosen.
 5. **Observing from a point in the past.** There is no cursor, so an observer
    that disconnects cannot learn what it missed.
-6. **Grammar errors.** They are thrown, which over HTTP reads as a server
-   failure although the caller caused it.
+6. **Grammar errors.** They are thrown, which over HTTP read as a server failure
+   although the caller caused it. The stores now mark them with a code and the
+   HTTP binding answers `400` (unreleased). The other transports still report a
+   failure.
