@@ -180,7 +180,9 @@ conformance runner under `b3nd-move/conformance/`.
 1. **Versioning.** A node has no way to say which draft of this protocol, or
    which wire codec, it speaks.
 2. **What `accepted: true` promises.** Stored, or accepted for storing? Applied
-   as a whole batch, or output by output?
+   as a whole batch, or output by output? Today the reference `Rig` answers once
+   its programs have accepted an output and before its connections have stored
+   it, so a caller that needs certainty reads the output back.
 3. **Deleting.** The `b3nd-save` stores delete on `receive([[uri, null]])`. Is
    that part of the protocol, or a convention of one family of nodes?
 4. **The shape of a miss.** `undefined` in process, `null` over HTTP. One should
