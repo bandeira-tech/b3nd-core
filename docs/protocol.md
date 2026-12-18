@@ -13,6 +13,13 @@ convention it is. Section 8 lists what is still undecided.
 
 The words MUST, SHOULD and MAY are used as in RFC 2119.
 
+Four package names appear below. None of them is needed to implement the
+protocol; they are where the reference code lives. `b3nd-core` holds the types
+and the `Rig`, which composes nodes into one. `b3nd-move` carries the four
+operations over transports. `b3nd-save` is a family of stores that are nodes.
+`b3nd-canon` is a set of conventions for signed and encrypted outputs. Someone
+building an app needs section 2 and little else.
+
 ## 1. Two shapes
 
 Everything in b3nd is built from two shapes.
