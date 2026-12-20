@@ -32,7 +32,8 @@ export type { ProtocolInterfaceNode };
  * - `read` — sequential: per url, the first connection whose pattern
  *   accepts the routing key gets the request. No fall-through, no
  *   aggregation. Aggregation across sources is the job of an
- *   aggregating client (e.g. memcache + shards), not the rig.
+ *   aggregating client (e.g. memcache + shards), not the rig. One
+ *   failed connection rejects the read unless `readFailure` is set.
  * - `observe` — urls are grouped by the first matching connection;
  *   the rig multiplexes the per-connection streams into one.
  *
@@ -167,7 +168,70 @@ export interface RigConfig {
    * ```
    */
   reactions?: Record<string, ReactionHandler>;
+
+  /**
+   * What a read slot holds when its read route failed. Opt-in; no
+   * default.
+   *
+   * The rig groups a read's locators by connection and calls each
+   * connection once. Without `readFailure`, a connection that throws
+   * (or misses `readDeadlineMs`) rejects the whole read, as before.
+   * With it, every locator that connection was asked for gets
+   * `readFailure(locator, error, route)` as its payload, and the other
+   * connections' answers come back beside it.
+   *
+   * The payload's shape is the caller's convention, not the rig's:
+   * pick one your readers can tell from an answer (see
+   * `ProtocolRead`). Throw — for example rethrow `error` — to reject
+   * the whole read instead, as a read without `readFailure` would; do
+   * that for any locator whose reader could mistake the payload for
+   * data. It applies to every read the rig dispatches: `rig.read`,
+   * `rig.client.read`, and the `read` handed to programs, handlers
+   * and reactions.
+   *
+   * "No read route accepts" a locator still throws: that is a wiring
+   * error, not a route failure.
+   *
+   * @example
+   * ```typescript
+   * const rig = new Rig({
+   *   routes: { read: [shard1, shard2] },
+   *   readFailure: (locator, error, route) => {
+   *     if (!isSearch(locator)) throw error;
+   *     return { refused: { code: "store", message: String(error), waitingOn: route.connectionId } };
+   *   },
+   * });
+   * ```
+   */
+  readFailure?: ReadFailure;
+
+  /**
+   * How long, in ms, the rig waits for each read route's answer.
+   * Opt-in; no default.
+   *
+   * A connection that has not answered in time counts as failed with a
+   * `DOMException` named `"TimeoutError"`: its slots go to
+   * `readFailure`, or the whole read rejects if there is none. The
+   * late answer is dropped. `ProtocolRead.read` takes no signal, so
+   * the client's call is abandoned, not aborted; it ends on its own
+   * terms (its own timeout, say).
+   *
+   * Use it when a node can stall without failing (a stopped process, a
+   * wedged socket): the node's own deadlines cannot fire then.
+   */
+  readDeadlineMs?: number;
 }
+
+/**
+ * Fills the slot of a locator whose read route failed — see
+ * `RigConfig.readFailure`. Returns the slot's payload, or throws to
+ * reject the whole read.
+ */
+export type ReadFailure = (
+  locator: string,
+  error: unknown,
+  route: { readonly connectionId: string },
+) => unknown;
 
 /**
  * Snapshot of a Rig's current state — returned by `rig.info()`.

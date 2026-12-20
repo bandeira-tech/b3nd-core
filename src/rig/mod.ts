@@ -17,7 +17,7 @@
 
 // ── Rig ──
 export { Rig } from "./rig.ts";
-export type { RigConfig, RigInfo, RigRoutes } from "./types.ts";
+export type { ReadFailure, RigConfig, RigInfo, RigRoutes } from "./types.ts";
 
 // ── OperationHandle ──
 export type {

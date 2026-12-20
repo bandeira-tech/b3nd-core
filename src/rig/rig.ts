@@ -24,7 +24,7 @@ import type {
   ResourceCapabilities,
   StatusResult,
 } from "../types/types.ts";
-import type { RigConfig, RigInfo } from "./types.ts";
+import type { ReadFailure, RigConfig, RigInfo } from "./types.ts";
 import type { ReceiveCtx, RigHooks, SendCtx } from "./hooks.ts";
 import { resolveHooks, runAfter, runBefore, runOnError } from "./hooks.ts";
 import type { EventHandler, RigEventName } from "./events.ts";
@@ -92,6 +92,7 @@ export class Rig {
   private readonly _receiveRoutes: readonly Connection<ProtocolReceiveNode>[];
   private readonly _readRoutes: readonly Connection<ProtocolReadNode>[];
   private readonly _observeRoutes: readonly Connection<ProtocolObserveNode>[];
+  private readonly _readPolicy: ReadPolicy;
   private readonly _dispatch: ProtocolInterfaceNode;
   private readonly _programs: Record<string, Program> | null;
   private readonly _handlers: Record<string, CodeHandler> | null;
@@ -116,11 +117,26 @@ export class Rig {
     this._receiveRoutes = Object.freeze([...receive]);
     this._readRoutes = Object.freeze([...read]);
     this._observeRoutes = Object.freeze([...observe]);
+
+    const deadlineMs = config.readDeadlineMs;
+    if (
+      deadlineMs !== undefined &&
+      !(Number.isFinite(deadlineMs) && deadlineMs > 0)
+    ) {
+      throw new Error(
+        `Rig: \`readDeadlineMs\` must be a positive number of ms, not ${deadlineMs}.`,
+      );
+    }
+    this._readPolicy = Object.freeze({
+      failure: config.readFailure,
+      deadlineMs,
+    });
+
     this._dispatch = createRouteDispatch({
       receive: this._receiveRoutes,
       read: this._readRoutes,
       observe: this._observeRoutes,
-    });
+    }, this._readPolicy);
     this._programs = config.programs ?? null;
     this._handlers = config.handlers ?? null;
     this._hooks = resolveHooks(config.hooks);
@@ -708,8 +724,16 @@ export class Rig {
 
   /**
    * Read a batch of locators. Each locator goes to the first connection
-   * whose route pattern accepts it. Locators are opaque strings; the
-   * executing client owns any grammar interpretation.
+   * whose route pattern accepts it; each connection gets its locators
+   * in one call. Locators are opaque strings; the executing client owns
+   * any grammar interpretation.
+   *
+   * A connection that throws (or misses `readDeadlineMs`) rejects the
+   * whole read, unless the rig has a `readFailure`: then that
+   * connection's slots hold `readFailure`'s payloads and the rest hold
+   * their answers. A filled slot fires `read:error` and skips
+   * `afterRead`; every other slot runs `afterRead` and fires
+   * `read:success`.
    */
   async read<T = unknown>(urls: string[]): Promise<Output<T>[]> {
     // Before-hook per url. The hook sees just `{ url }`; locators are
@@ -723,25 +747,40 @@ export class Rig {
     }
 
     // Execute
-    let outputs: Output<T>[];
+    let read: DispatchedRead<T>;
     try {
-      outputs = await this._dispatch.read<T>(finalUrls);
+      read = await dispatchRead<T>(
+        this._readRoutes,
+        this._readPolicy,
+        finalUrls,
+      );
     } catch (err) {
       for (const url of finalUrls) {
         this._events.emit("read:error", {
           op: "read",
           uri: url,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorMessage(err),
           ts: Date.now(),
         });
       }
       throw err;
     }
 
-    // After-hook + event per Output. Option-A doesn't have per-result
-    // failures (those throw); every Output is a success.
-    for (const output of outputs) {
+    // Per slot: a slot `readFailure` filled is an error; every other
+    // slot is its route's answer, whatever its payload says.
+    const { outputs, failures } = read;
+    for (let i = 0; i < outputs.length; i++) {
+      const output = outputs[i];
       const [uri] = output;
+      if (failures.has(i)) {
+        this._events.emit("read:error", {
+          op: "read",
+          uri,
+          error: errorMessage(failures.get(i)),
+          ts: Date.now(),
+        });
+        continue;
+      }
       await runAfter(this._hooks.afterRead, { url: uri }, output);
       this._events.emit("read:success", {
         op: "read",
@@ -967,6 +1006,118 @@ function deriveResourcesFromRoutes(routes: {
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
+/** A rig's read options, as `dispatchRead` applies them. */
+interface ReadPolicy {
+  readonly failure: ReadFailure | undefined;
+  readonly deadlineMs: number | undefined;
+}
+
+/**
+ * One dispatched read: an `Output` per locator in input order, and the
+ * route error behind each slot `readFailure` filled, by slot index.
+ */
+interface DispatchedRead<T> {
+  outputs: Output<T>[];
+  failures: Map<number, unknown>;
+}
+
+/** The message of a thrown value, for events. */
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Read a batch through the read routes: each locator goes to the first
+ * connection that accepts it, and each connection gets its locators in
+ * one call.
+ *
+ * Each connection settles on its own. One that throws, or misses
+ * `policy.deadlineMs`, has its slots filled by `policy.failure`; with
+ * no `failure` (or one that throws) the whole read rejects, as soon as
+ * that connection fails. With neither option this is the plain
+ * all-or-nothing read.
+ */
+async function dispatchRead<T>(
+  routes: readonly Connection<ProtocolReadNode>[],
+  policy: ReadPolicy,
+  urls: string[],
+): Promise<DispatchedRead<T>> {
+  const groups = new Map<
+    Connection<ProtocolReadNode>,
+    { url: string; i: number }[]
+  >();
+  urls.forEach((url, i) => {
+    const conn = routes.find((s) => s.accepts(url));
+    if (!conn) {
+      throw new Error(`No read route accepts ${url}`);
+    }
+    const arr = groups.get(conn) ?? [];
+    arr.push({ url, i });
+    groups.set(conn, arr);
+  });
+
+  const outputs: Output<T>[] = new Array(urls.length);
+  const failures = new Map<number, unknown>();
+  await Promise.all([...groups.entries()].map(async ([conn, entries]) => {
+    let results: Output<T>[];
+    try {
+      results = await readWithin<T>(
+        conn,
+        entries.map((e) => e.url),
+        policy.deadlineMs,
+      );
+    } catch (error) {
+      const fill = policy.failure;
+      if (!fill) throw error;
+      const route = { connectionId: conn.id };
+      for (const { url, i } of entries) {
+        outputs[i] = [url, fill(url, error, route) as T];
+        failures.set(i, error);
+      }
+      return;
+    }
+    entries.forEach((e, k) => {
+      outputs[e.i] = results[k];
+    });
+  }));
+  return { outputs, failures };
+}
+
+/**
+ * One connection's read, rejected with a `TimeoutError` if it has not
+ * answered within `deadlineMs`. The client's call cannot be aborted
+ * (`read` takes no signal): past the deadline its answer, or its
+ * error, is dropped.
+ */
+function readWithin<T>(
+  conn: Connection<ProtocolReadNode>,
+  locators: string[],
+  deadlineMs: number | undefined,
+): Promise<Output<T>[]> {
+  const call = conn.client.read<T>(locators);
+  if (deadlineMs === undefined) return call;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(
+        new DOMException(
+          `read route ${conn.id} did not answer within ${deadlineMs} ms`,
+          "TimeoutError",
+        ),
+      );
+    }, deadlineMs);
+    call.then(
+      (results) => {
+        clearTimeout(timer);
+        resolve(results);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * Build dispatch from per-op route arrays.
  *
@@ -974,8 +1125,9 @@ function deriveResourcesFromRoutes(routes: {
  * - `receive`: broadcast to ALL matching connections in the receive route.
  * - `read`: each url goes to the first connection that accepts it;
  *   urls are grouped by connection and dispatched one batch per
- *   connection. Aggregation across sources is the job of an aggregating
- *   client (e.g. memcache+shards), not the rig.
+ *   connection, under the rig's `readPolicy` (see `dispatchRead`).
+ *   Aggregation across sources is the job of an aggregating client
+ *   (e.g. memcache+shards), not the rig.
  * - `observe`: per url, first connection that accepts wins.
  * - `status`: aggregate health/schema/fns across unique clients seen on
  *   any route. `resources` is derived from the rig's own route table
@@ -987,6 +1139,7 @@ function createRouteDispatch(
     read: readonly Connection<ProtocolReadNode>[];
     observe: readonly Connection<ProtocolObserveNode>[];
   },
+  readPolicy: ReadPolicy,
 ): ProtocolInterfaceNode {
   const { receive, read, observe } = routes;
 
@@ -1033,28 +1186,7 @@ function createRouteDispatch(
     },
 
     async read<T = unknown>(urls: string[]): Promise<Output<T>[]> {
-      const groups = new Map<
-        Connection<ProtocolReadNode>,
-        { url: string; i: number }[]
-      >();
-      urls.forEach((url, i) => {
-        const conn = read.find((s) => s.accepts(url));
-        if (!conn) {
-          throw new Error(`No read route accepts ${url}`);
-        }
-        const arr = groups.get(conn) ?? [];
-        arr.push({ url, i });
-        groups.set(conn, arr);
-      });
-
-      const out: Output<T>[] = new Array(urls.length);
-      await Promise.all([...groups.entries()].map(async ([conn, entries]) => {
-        const results = await conn.client.read<T>(entries.map((e) => e.url));
-        entries.forEach((e, k) => {
-          out[e.i] = results[k];
-        });
-      }));
-      return out;
+      return (await dispatchRead<T>(read, readPolicy, urls)).outputs;
     },
 
     async *observe(
@@ -1107,9 +1239,13 @@ function createRouteDispatch(
       const resources = deriveResourcesFromRoutes({ receive, read, observe });
 
       const unhealthy = results.find((r) => r.status === "unhealthy");
-      if (unhealthy) return { ...unhealthy, schema: [...allSchema], fns, resources };
+      if (unhealthy) {
+        return { ...unhealthy, schema: [...allSchema], fns, resources };
+      }
       const degraded = results.find((r) => r.status === "degraded");
-      if (degraded) return { ...degraded, schema: [...allSchema], fns, resources };
+      if (degraded) {
+        return { ...degraded, schema: [...allSchema], fns, resources };
+      }
       return { status: "healthy", schema: [...allSchema], fns, resources };
     },
   };

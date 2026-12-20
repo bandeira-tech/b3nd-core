@@ -61,7 +61,12 @@ export { ConsoleClient } from "./src/client-console/client.ts";
 export { Identity } from "./src/rig/identity.ts";
 export type { ExportedIdentity } from "./src/rig/identity.ts";
 export { Rig } from "./src/rig/rig.ts";
-export type { RigConfig, RigInfo, RigRoutes } from "./src/rig/types.ts";
+export type {
+  ReadFailure,
+  RigConfig,
+  RigInfo,
+  RigRoutes,
+} from "./src/rig/types.ts";
 
 export type {
   HandleEmitEvent,
