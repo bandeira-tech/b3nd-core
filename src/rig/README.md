@@ -140,6 +140,30 @@ local) is the job of an aggregating client like `flood()` (or one you write);
 route to that. `observe` groups urls by the first matching connection and merges
 the streams.
 
+A read's locators are grouped by connection, so each connection gets one call.
+By default the read is all-or-nothing: one connection that throws rejects it.
+Two opt-in rig options let a read survive one route failing or stalling:
+
+```typescript
+const rig = new Rig({
+  routes: { read: [shard1, shard2] },
+  // A connection that has not answered in 2 s counts as failed
+  // (a `DOMException` named "TimeoutError"); its late answer is dropped.
+  readDeadlineMs: 2000,
+  // A failed connection's slots hold what this returns; the others answer.
+  // The payload is your convention, not the rig's. Throw to reject the read.
+  readFailure: (locator, error, route) => {
+    if (!isSearch(locator)) throw error;
+    return { refused: { code: "store", message: String(error) } };
+  },
+});
+```
+
+A filled slot fires `read:error` and skips `afterRead`; the other slots fire
+`read:success` and run `afterRead`. With only `readDeadlineMs`, a stalled
+connection rejects the read at the deadline instead of waiting on its client.
+"No read route accepts" stays a throw.
+
 When a single client needs different patterns per op, make separate
 `connection(...)` calls — each binds one pattern list.
 

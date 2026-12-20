@@ -207,6 +207,13 @@ export interface ProtocolReceive {
  * route accepts, grammar violations the client rejects). Anything else
  * — "not found", auth refusals — is encoded in the payload per the
  * client's convention.
+ *
+ * A rig that reads through several routes can opt to encode a route's
+ * failure the same way: with `readFailure` (see `RigConfig`), a route
+ * that throws or misses `readDeadlineMs` fills its own locators' slots
+ * with payloads `readFailure` returns, in the caller's convention, and
+ * the other routes' slots still hold their answers. Without it, a
+ * route's failure throws for the whole batch.
  */
 export interface ProtocolRead {
   read<T = unknown>(locators: string[]): Promise<Output<T>[]>;
