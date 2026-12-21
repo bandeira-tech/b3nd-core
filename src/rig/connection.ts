@@ -54,6 +54,7 @@ import {
   compilePattern,
   type Matcher,
 } from "../match-pattern/match-pattern.ts";
+import { markCompiled } from "./route-index.ts";
 
 // ── Types ──
 
@@ -128,7 +129,7 @@ export function connection<T = ProtocolInterfaceNode>(
   const frozenPatterns = Object.freeze([...patterns]) as readonly string[];
   const id = options?.id ?? `conn-${_autoIdCounter++}`;
 
-  return {
+  const conn: Connection<T> = {
     id,
     client,
     patterns: frozenPatterns,
@@ -137,4 +138,7 @@ export function connection<T = ProtocolInterfaceNode>(
       return matchesAny(matchers, uri);
     },
   };
+  // Lets a rig route by these patterns without calling `accepts`.
+  markCompiled(conn.accepts, frozenPatterns, matchers);
+  return conn;
 }
