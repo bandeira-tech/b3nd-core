@@ -14,7 +14,8 @@
  *
  * `--core` points at another checkout's `mod.ts`, so one script times
  * two versions of the rig through the same public calls. `--sizes` and
- * `--fanout` change the pattern counts and the batch width.
+ * `--fanout` change the pattern counts and the batch width. `--shapes`
+ * adds what a pattern's shape costs, at 5,000 connections of each.
  */
 
 import type {
@@ -34,6 +35,7 @@ type Report = {
   /** 1-minute load average when the run started and when it ended. */
   load: number[];
   sizes: Record<string, Row>;
+  shapes?: Record<string, Row>;
 };
 
 const args = new Map<string, string[]>();
@@ -136,6 +138,62 @@ function sample(size: number, count: number, salt: number): string[] {
   );
 }
 
+/** Connections of one shape each: what makes a pattern cheap or dear. */
+const SHAPES: [label: string, make: (i: number) => Connection][] = [
+  [
+    "literal lead: `mutable://app/org-N/**`",
+    (i) => core.connection(memoryNode(), [`mutable://app/${tenant(i)}/**`]),
+  ],
+  [
+    "wildcard first: `*//app/org-N/**`",
+    (i) => core.connection(memoryNode(), [`*//app/${tenant(i)}/**`]),
+  ],
+  [
+    "wildcard mid-way: `mutable://*/org-N/**`",
+    (i) => core.connection(memoryNode(), [`mutable://*/${tenant(i)}/**`]),
+  ],
+  [
+    "one pattern on every connection: `mutable://app/**`",
+    () => core.connection(memoryNode(), ["mutable://app/**"]),
+  ],
+  [
+    "hand-built connections, own `accepts`",
+    (i) => {
+      const lead = `mutable://app/${tenant(i)}/`;
+      return {
+        id: tenant(i),
+        client: memoryNode(),
+        patterns: [`${lead}**`],
+        accepts: (uri: string) => uri.startsWith(lead),
+      };
+    },
+  ],
+];
+
+/** Time the matching alone over `list`, by scan and by table. */
+async function resolution(list: Connection[], uris: string[]): Promise<Row> {
+  const row: Row = {};
+  let sink = 0;
+  row.scanFirst = await timed(1e3 / uris.length, () => {
+    for (const uri of uris) sink += list.find((c) => c.accepts(uri)) ? 1 : 0;
+  });
+  row.scanAll = await timed(1e3 / uris.length, () => {
+    for (const uri of uris) sink += list.filter((c) => c.accepts(uri)).length;
+  });
+  if (internal.RouteTable) {
+    const table = new internal.RouteTable(Object.freeze([...list]));
+    table.index();
+    row.tableFirst = await timed(1e3 / uris.length, () => {
+      for (const uri of uris) sink += table.first(uri) ? 1 : 0;
+    });
+    row.tableAll = await timed(1e3 / uris.length, () => {
+      for (const uri of uris) sink += table.all(uri).length;
+    });
+  }
+  if (sink < 0) throw new Error("unreachable");
+  return row;
+}
+
 async function measure(size: number): Promise<Row> {
   const row: Row = {};
   const heapBefore = heap();
@@ -178,25 +236,9 @@ async function measure(size: number): Promise<Row> {
   });
 
   // The matching alone, without the rig around it.
-  let sink = 0;
-  row.scanFirst = await timed(1e3 / batch.length, () => {
-    for (const uri of batch) sink += list.find((c) => c.accepts(uri)) ? 1 : 0;
-  });
-  row.scanAll = await timed(1e3 / batch.length, () => {
-    for (const uri of batch) {
-      sink += list.filter((c) => c.accepts(uri)).length;
-    }
-  });
+  Object.assign(row, await resolution(list, batch));
   if (internal.RouteTable) {
     const RouteTable = internal.RouteTable;
-    const table = new RouteTable(Object.freeze([...list]));
-    table.index();
-    row.tableFirst = await timed(1e3 / batch.length, () => {
-      for (const uri of batch) sink += table.first(uri) ? 1 : 0;
-    });
-    row.tableAll = await timed(1e3 / batch.length, () => {
-      for (const uri of batch) sink += table.all(uri).length;
-    });
 
     // A rotated list shares no index with the one above, so each pass
     // builds its own.
@@ -218,7 +260,6 @@ async function measure(size: number): Promise<Row> {
       row.indexHeap = { median: [...runs].sort((a, b) => a - b)[1], runs };
     }
   }
-  if (sink < 0) throw new Error("unreachable");
   return row;
 }
 
@@ -280,6 +321,18 @@ function printReport(r: Report): void {
   }
 }
 
+function printShapes(r: Report): void {
+  if (!r.shapes) return;
+  const keys = ["scanFirst", "tableFirst", "scanAll", "tableAll"];
+  const labels = keys.map((key) => METRICS.find(([k]) => k === key)![1]);
+  console.log(`\n| 5,000 connections of (µs/uri) | ${labels.join(" | ")} |`);
+  console.log(`| --- | ${keys.map(() => "---:").join(" | ")} |`);
+  for (const [shape, row] of Object.entries(r.shapes)) {
+    const cells = keys.map((key) => show(row[key]?.median));
+    console.log(`| ${shape} | ${cells.join(" | ")} |`);
+  }
+}
+
 function printComparison(before: Report, after: Report): void {
   const counts = Object.keys(after.sizes).filter((n) => before.sizes[n]);
   for (const [name, r] of [["before", before], ["after", after]] as const) {
@@ -305,11 +358,13 @@ function printComparison(before: Report, after: Report): void {
     }
     console.log(`| ${label} (${unit}) | before | ${b.map(show).join(" | ")} |`);
     console.log(`| | after | ${a.map(show).join(" | ")} |`);
+    if (unit === "KB") continue;
     const gain = counts.map((_, i) =>
       a[i] && b[i] ? `${show(b[i]! / a[i]!)}×` : "—"
     );
     console.log(`| | faster by | ${gain.join(" | ")} |`);
   }
+  printShapes(after);
 }
 
 // ── Run ──
@@ -333,6 +388,18 @@ for (const size of sizes) {
   report.sizes[size] = await measure(size);
   console.error(`measured ${size} patterns`);
 }
+if (args.has("shapes")) {
+  report.shapes = {};
+  const uris = Array.from(
+    { length: 1000 },
+    (_, k) => `mutable://app/${tenant(k * 5)}/users/u-${k}/profile`,
+  );
+  for (const [label, make] of SHAPES) {
+    const list = Array.from({ length: 5000 }, (_, i) => make(i));
+    report.shapes[label] = await resolution(list, uris);
+    console.error(`measured ${label}`);
+  }
+}
 report.load.push(Deno.loadavg()[0]);
 if (args.has("json")) {
   Deno.writeTextFileSync(
@@ -341,3 +408,4 @@ if (args.has("json")) {
   );
 }
 printReport(report);
+printShapes(report);
