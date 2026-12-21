@@ -53,7 +53,8 @@ const ODD = [
   "^",
   "é",
   "line\nbreak",
-  " ",
+  // A line separator: `.` in a compiled pattern does not match it.
+  "\u2028",
   // What the pattern compiler writes in place of `*` and `**`.
   "\x00ONE\x00",
   "\x00REST\x00",
@@ -176,6 +177,15 @@ function assertSameConnections(
 ) {
   assertEquals(actual.length, expected.length, context);
   actual.forEach((conn, i) => assertStrictEquals(conn, expected[i], context));
+}
+
+/** What `run` returns, or the name of what it throws. */
+function outcome(run: () => unknown): unknown {
+  try {
+    return run();
+  } catch (err) {
+    return (err as Error).constructor.name;
+  }
 }
 
 /** Check one table against a scan of the same list, for every URI. */
@@ -476,13 +486,6 @@ Deno.test("RouteTable - a slot that holds no connection fails where a scan fails
     { length: 30 },
     (_, i) => connection(client, [`mutable://app/org-${i}/**`]),
   );
-  const outcome = (run: () => unknown) => {
-    try {
-      return run();
-    } catch (err) {
-      return (err as Error).constructor.name;
-    }
-  };
   for (const slot of [0, 15, 29]) {
     const list: Connection[] = [...conns];
     list[slot] = undefined as unknown as Connection;
@@ -508,13 +511,6 @@ Deno.test("RouteTable - a value that is not a string resolves as a scan resolves
     connection(client, ["undefined", "mutable://app/org-5/x"]),
   ];
   const table = new RouteTable(list).index();
-  const outcome = (run: () => unknown) => {
-    try {
-      return run();
-    } catch (err) {
-      return (err as Error).constructor.name;
-    }
-  };
   const stringish = { toString: () => "mutable://app/org-5/x" };
   for (const value of [undefined, null, 7, stringish, ["mutable:"]]) {
     const uri = value as unknown as string;
