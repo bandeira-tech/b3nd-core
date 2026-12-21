@@ -194,7 +194,9 @@ class RouteIndex {
     let node = this.root;
     for (const segment of pattern.split("/")) {
       if (segment === "**") {
-        (node.rest ??= []).push(entry);
+        // Most lists hold one entry; `[entry]` is sized for one.
+        if (node.rest === null) node.rest = [entry];
+        else node.rest.push(entry);
         return;
       }
       if (segment === "*") {
@@ -203,7 +205,8 @@ class RouteIndex {
       }
       node = literalChild(node, segment);
     }
-    (node.end ??= []).push(entry);
+    if (node.end === null) node.end = [entry];
+    else node.end.push(entry);
   }
 
   /** Whether every indexed connection still has the `accepts` indexed. */
@@ -230,33 +233,41 @@ class RouteIndex {
     return best;
   }
 
-  /** Places of every accepting connection, ascending; `null` if stale. */
-  all(uri: string): number[] | null {
+  /** Every accepting connection, in list order; `null` if stale. */
+  all(uri: string): Connection<unknown>[] | null {
     const hits: number[] = [];
     if (this.walk(uri, Infinity, hits) === STALE) return null;
     ascend(hits);
     const { conns, opaque } = this;
-    if (opaque.length === 0) return hits;
-    const merged: number[] = [];
-    let h = 0;
-    for (let k = 0; k < opaque.length; k++) {
-      const ord = opaque[k];
-      while (h < hits.length && hits[h] < ord) merged.push(hits[h++]);
-      if (conns[ord].accepts(uri)) merged.push(ord);
+    let places = hits;
+    if (opaque.length > 0) {
+      places = [];
+      let h = 0;
+      for (let k = 0; k < opaque.length; k++) {
+        const ord = opaque[k];
+        while (h < hits.length && hits[h] < ord) places.push(hits[h++]);
+        if (conns[ord].accepts(uri)) places.push(ord);
+      }
+      while (h < hits.length) places.push(hits[h++]);
     }
-    while (h < hits.length) merged.push(hits[h++]);
-    return merged;
+    // Each place gives way to the connection at it, in the same array.
+    const found = places as unknown[];
+    for (let i = 0; i < found.length; i++) found[i] = conns[places[i]];
+    return found as Connection<unknown>[];
   }
 
   /**
    * Test the entries `uri` reaches. With `into`, every accepting place
    * is pushed (unordered, repeats possible). Without, the lowest
    * accepting place below `best` is returned, or `best`.
+   *
+   * After each list: a result of `STALE` ends the walk, and so does
+   * place 0, which nothing can come before.
    */
   private walk(uri: string, best: number, into: number[] | null): number {
     if (this.loose.length > 0) {
       best = this.take(this.loose, uri, best, into);
-      if (best === STALE) return STALE;
+      if (best <= 0) return best;
     }
     let node = this.root;
     // Where the segment that `node`'s children are keyed by begins.
@@ -266,7 +277,7 @@ class RouteIndex {
     for (;;) {
       if (node.rest !== null) {
         best = this.take(node.rest, uri, best, into);
-        if (best === STALE) return STALE;
+        if (best <= 0) return best;
       }
       const slash = uri.indexOf("/", start);
       const end = slash < 0 ? uri.length : slash;
@@ -284,11 +295,11 @@ class RouteIndex {
         // The URI's last segment: only a pattern that ends here fits.
         if (lit !== undefined && lit.end !== null) {
           best = this.take(lit.end, uri, best, into);
-          if (best === STALE) return STALE;
+          if (best <= 0) return best;
         }
         if (star !== null && star.end !== null) {
           best = this.take(star.end, uri, best, into);
-          if (best === STALE) return STALE;
+          if (best <= 0) return best;
         }
       } else if (lit !== undefined) {
         if (star !== null) {
@@ -316,15 +327,22 @@ class RouteIndex {
     into: number[] | null,
   ): number {
     const { conns, ords, stock, tests } = this;
+    if (into !== null) {
+      for (let k = 0; k < entries.length; k++) {
+        const entry = entries[k];
+        const ord = ords[entry];
+        if (conns[ord].accepts !== stock[ord]) return STALE;
+        if (tests[entry](uri)) into.push(ord);
+      }
+      return best;
+    }
     for (let k = 0; k < entries.length; k++) {
       const entry = entries[k];
       const ord = ords[entry];
+      // Entries ascend by place: none past here can come before `best`.
       if (ord >= best) break;
       if (conns[ord].accepts !== stock[ord]) return STALE;
-      if (tests[entry](uri)) {
-        if (into === null) return ord;
-        into.push(ord);
-      }
+      if (tests[entry](uri)) return ord;
     }
     return best;
   }
@@ -452,15 +470,12 @@ export class RouteTable<T> {
   all(uri: string): Connection<T>[] {
     const conns = this.connections;
     const shared = this.shared ??= sharedFor(conns);
-    const hits: Connection<T>[] = [];
     if (shared.index !== null && typeof uri === "string") {
-      const ords = shared.index.all(uri);
-      if (ords !== null) {
-        for (let i = 0; i < ords.length; i++) hits.push(conns[ords[i]]);
-        return hits;
-      }
+      const found = shared.index.all(uri);
+      if (found !== null) return found as Connection<T>[];
       shared.reindex();
     }
+    const hits: Connection<T>[] = [];
     for (let i = 0; i < conns.length; i++) {
       if (conns[i].accepts(uri)) hits.push(conns[i]);
     }
