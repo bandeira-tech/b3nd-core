@@ -240,21 +240,23 @@ async function measure(size: number): Promise<Row> {
   if (internal.RouteTable) {
     const RouteTable = internal.RouteTable;
 
-    // A rotated list shares no index with the one above, so each pass
-    // builds its own.
-    const kept: unknown[] = [];
-    let turn = 0;
-    const rotated = () =>
-      Object.freeze([...list.slice(++turn), ...list.slice(0, turn)]);
+    // A list with a first connection of its own shares no index with
+    // any other, so each pass builds one.
+    const fresh = () =>
+      Object.freeze([
+        core.connection(memoryNode(), ["bench://fresh/**"]),
+        ...list,
+      ]);
     row.indexBuild = await timed(1, () => {
-      kept.push(new RouteTable(rotated()).index());
+      new RouteTable(fresh()).index();
     });
     if (gc) {
+      const kept: unknown[] = [];
       const runs: number[] = [];
       for (let i = 0; i < 3; i++) {
-        const fresh = rotated();
+        const own = fresh();
         const base = heap();
-        kept.push(new RouteTable(fresh).index());
+        kept.push(new RouteTable(own).index());
         runs.push((heap() - base) / 1024);
       }
       row.indexHeap = { median: [...runs].sort((a, b) => a - b)[1], runs };
