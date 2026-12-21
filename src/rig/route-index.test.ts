@@ -307,6 +307,39 @@ Deno.test("RouteTable - a short list is scanned, never indexed", () => {
   assertStrictEquals(table.first("local://x"), list[1]);
 });
 
+Deno.test("RouteTable - a long list with too little to index stays scanned", () => {
+  // Twenty connections, but only three patterns the table can see into.
+  const list: Connection[] = Array.from({ length: 20 }, (_, i) => ({
+    id: `hand-${i}`,
+    client,
+    patterns: [`mutable://app/org-${i}/**`],
+    accepts: (uri) => uri.startsWith(`mutable://app/org-${i}/`),
+  }));
+  list.push(connection(client, ["mutable://**", "hash://**", "local://**"]));
+  const table = new RouteTable(list);
+  for (let i = 0; i < 1000; i++) table.all("local://x");
+  assertEquals(table.indexed, false);
+  assertSameConnections(table.all("mutable://app/org-7/x"), [
+    list[7],
+    list[20],
+  ], "");
+});
+
+Deno.test("RouteTable - one connection with many patterns is indexed too", () => {
+  const patterns = Array.from(
+    { length: 40 },
+    (_, i) => `mutable://app/org-${i}/**`,
+  );
+  const list = [connection(client, patterns)];
+  const table = new RouteTable(list);
+  for (let i = 0; i < 20; i++) table.first("mutable://app/org-39/x");
+  assertEquals(table.indexed, true);
+  assertStrictEquals(table.first("mutable://app/org-39/x"), list[0]);
+  assertEquals(table.first("mutable://app/org-40/x"), undefined);
+  // A later table over the same connection finds the index waiting.
+  assertEquals(new RouteTable([...list]).indexed, true);
+});
+
 Deno.test("RouteTable - a long list is indexed once its scans have paid for it", () => {
   const list = Array.from(
     { length: 200 },

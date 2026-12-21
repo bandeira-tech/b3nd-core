@@ -368,6 +368,15 @@ function acceptsOf(conn: unknown): unknown {
   return conn == null ? undefined : (conn as { accepts?: unknown }).accepts;
 }
 
+/** Whether `conns` declare enough indexable patterns to be worth an index. */
+function worthIndexing(conns: List): boolean {
+  let patterns = 0;
+  for (let i = 0; i < conns.length && patterns < MIN_PATTERNS; i++) {
+    patterns += Compiled.of(acceptsOf(conns[i]))?.patterns.length ?? 0;
+  }
+  return patterns >= MIN_PATTERNS;
+}
+
 /** What the tables over one sequence of connections share. */
 class Shared {
   index: RouteIndex | null = null;
@@ -395,12 +404,7 @@ class Shared {
     // The scans have paid for an index. Weigh the list, once: index it
     // if there is enough to index, keep scanning it if not.
     this.owed = Infinity;
-    const conns = this.conns;
-    let patterns = 0;
-    for (let i = 0; i < conns.length && patterns < MIN_PATTERNS; i++) {
-      patterns += Compiled.of(acceptsOf(conns[i]))?.patterns.length ?? 0;
-    }
-    if (patterns >= MIN_PATTERNS) this.reindex();
+    if (worthIndexing(this.conns)) this.reindex();
   }
 
   reindex(): void {
@@ -416,7 +420,12 @@ class Shared {
 function sharedFor(conns: List): Shared {
   const head = Compiled.of(acceptsOf(conns[0]));
   if (head === undefined) return new Shared(conns);
-  const lists = head.lists ??= [];
+  const lists = head.lists;
+  if (lists === null) {
+    const shared = new Shared(conns);
+    head.lists = [shared];
+    return shared;
+  }
   for (let i = 0; i < lists.length; i++) {
     const shared = lists[i];
     if (!shared.serves(conns)) continue;

@@ -93,7 +93,7 @@ export class Rig {
   private readonly _receiveRoutes: readonly Connection<ProtocolReceiveNode>[];
   private readonly _readRoutes: readonly Connection<ProtocolReadNode>[];
   private readonly _observeRoutes: readonly Connection<ProtocolObserveNode>[];
-  private _receiveTable: RouteTable<ProtocolReceiveNode>;
+  private _receiveTable: RouteTable<ProtocolReceiveNode> | null = null;
   private readonly _dispatch: ProtocolInterfaceNode;
   private readonly _programs: Record<string, Program> | null;
   private readonly _handlers: Record<string, CodeHandler> | null;
@@ -118,11 +118,10 @@ export class Rig {
     this._receiveRoutes = Object.freeze([...receive]);
     this._readRoutes = Object.freeze([...read]);
     this._observeRoutes = Object.freeze([...observe]);
-    this._receiveTable = new RouteTable(this._receiveRoutes);
     this._dispatch = createRouteDispatch({
-      receive: this._receiveTable,
-      read: new RouteTable(this._readRoutes),
-      observe: new RouteTable(this._observeRoutes),
+      receive: this._receiveRoutes,
+      read: this._readRoutes,
+      observe: this._observeRoutes,
     });
     this._programs = config.programs ?? null;
     this._handlers = config.handlers ?? null;
@@ -680,14 +679,16 @@ export class Rig {
   }
 
   /**
-   * The table over `_receiveRoutes`. The pipeline has always read that
-   * list when it runs, so the table follows the list the rig holds now.
+   * The table over `_receiveRoutes`, made when the pipeline first needs
+   * it. The pipeline has always read that list when it runs, so the
+   * table follows the list the rig holds now.
    */
   private _receiveRouteTable(): RouteTable<ProtocolReceiveNode> {
-    if (this._receiveTable.connections !== this._receiveRoutes) {
-      this._receiveTable = new RouteTable(this._receiveRoutes);
+    let table = this._receiveTable;
+    if (table === null || table.connections !== this._receiveRoutes) {
+      table = this._receiveTable = new RouteTable(this._receiveRoutes);
     }
-    return this._receiveTable;
+    return table;
   }
 
   /** Internal read helper bound to the dispatch read interface. */
@@ -981,11 +982,11 @@ function deriveResourcesFromRoutes(routes: {
 }
 
 /**
- * Build dispatch from per-op route tables.
+ * Build dispatch from per-op route arrays.
  *
- * Each operation flows through its dedicated route list — a table
- * answers which of the list's connections accept a URI, in list order,
- * as a scan of the list would:
+ * Each operation flows through its dedicated route list. A route table
+ * over the list, made when the operation is first used, answers which
+ * of its connections accept a URI — in list order, as a scan would:
  * - `receive`: broadcast to ALL matching connections in the receive route.
  * - `read`: each url goes to the first connection that accepts it;
  *   urls are grouped by connection and dispatched one batch per
@@ -997,22 +998,24 @@ function deriveResourcesFromRoutes(routes: {
  *   (per-verb connection patterns), not from downstream `status()`.
  */
 function createRouteDispatch(
-  tables: {
-    receive: RouteTable<ProtocolReceiveNode>;
-    read: RouteTable<ProtocolReadNode>;
-    observe: RouteTable<ProtocolObserveNode>;
+  routes: {
+    receive: readonly Connection<ProtocolReceiveNode>[];
+    read: readonly Connection<ProtocolReadNode>[];
+    observe: readonly Connection<ProtocolObserveNode>[];
   },
 ): ProtocolInterfaceNode {
-  const receive = tables.receive.connections;
-  const read = tables.read.connections;
-  const observe = tables.observe.connections;
+  const { receive, read, observe } = routes;
+  let receiveTable: RouteTable<ProtocolReceiveNode> | undefined;
+  let readTable: RouteTable<ProtocolReadNode> | undefined;
+  let observeTable: RouteTable<ProtocolObserveNode> | undefined;
 
   return {
     async receive(msgs: Output[]): Promise<ReceiveResult[]> {
       // Broadcast to every matching receive-route connection, but group
       // by connection so each connection sees one batched call instead
       // of one call per message — mirrors the `read` grouping below.
-      const matchesByMsg = msgs.map(([uri]) => tables.receive.all(uri));
+      const table = receiveTable ??= new RouteTable(receive);
+      const matchesByMsg = msgs.map(([uri]) => table.all(uri));
 
       const groups = new Map<
         Connection<ProtocolReceiveNode>,
@@ -1052,8 +1055,9 @@ function createRouteDispatch(
         Connection<ProtocolReadNode>,
         { url: string; i: number }[]
       >();
+      const table = readTable ??= new RouteTable(read);
       urls.forEach((url, i) => {
-        const conn = tables.read.first(url);
+        const conn = table.first(url);
         if (!conn) {
           throw new Error(`No read route accepts ${url}`);
         }
@@ -1080,8 +1084,9 @@ function createRouteDispatch(
       // connection sees the subset it owns. No aggregation across
       // connections — that is the aggregating client's job.
       const groups = new Map<Connection<ProtocolObserveNode>, string[]>();
+      const table = observeTable ??= new RouteTable(observe);
       for (const url of urls) {
-        const conn = tables.observe.first(url);
+        const conn = table.first(url);
         if (!conn) continue;
         const arr = groups.get(conn) ?? [];
         arr.push(url);
