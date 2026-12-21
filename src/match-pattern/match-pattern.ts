@@ -77,6 +77,9 @@ type Analysis =
  *  - reject mixed-meta segments like `abc*` or `**x`,
  *  - detect a trailing `**` for the `startsWith` fast path,
  *  - detect any `*` to switch to the regex path.
+ *
+ * The rig's route index (`rig/route-index.ts`) files patterns under
+ * their segments by this same grammar; a change here belongs there too.
  */
 function analyze(pattern: string): Analysis {
   const len = pattern.length;

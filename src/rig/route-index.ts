@@ -179,6 +179,11 @@ class RouteIndex {
     }
   }
 
+  /**
+   * File an entry under its pattern's segments. This reads the grammar
+   * of `match-pattern.ts`: `*` and `**` are whole segments, `**` comes
+   * last, every other segment is literal. A change there belongs here.
+   */
   private place(pattern: string, entry: number): void {
     // The pattern compiler marks wildcards with NUL-delimited tokens, so
     // a pattern that spells one out is not what its segments say.
