@@ -1107,9 +1107,13 @@ function createRouteDispatch(
       const resources = deriveResourcesFromRoutes({ receive, read, observe });
 
       const unhealthy = results.find((r) => r.status === "unhealthy");
-      if (unhealthy) return { ...unhealthy, schema: [...allSchema], fns, resources };
+      if (unhealthy) {
+        return { ...unhealthy, schema: [...allSchema], fns, resources };
+      }
       const degraded = results.find((r) => r.status === "degraded");
-      if (degraded) return { ...degraded, schema: [...allSchema], fns, resources };
+      if (degraded) {
+        return { ...degraded, schema: [...allSchema], fns, resources };
+      }
       return { status: "healthy", schema: [...allSchema], fns, resources };
     },
   };
