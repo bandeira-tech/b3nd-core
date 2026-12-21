@@ -148,6 +148,74 @@ non-empty segment, `**` matches the rest. Bool-only — no captures. Patterns
 compile once: literals to `===`, `**`-prefix patterns to `String.startsWith`,
 anything with `*` to a cached `RegExp`.
 
+### Resolution cost
+
+Finding the connections for a URI follows the rules above whatever the size of
+the route list: declaration order, the first match for `read` and `observe`,
+every match for `receive`. What changes with size is how the rig gets there.
+
+A route list that declares fewer than 16 patterns is scanned: each connection is
+asked in turn. A longer list is scanned for its first resolutions — about eight
+passes over the list — and then indexed. Its patterns go into a trie keyed by
+segment, and a URI is resolved by walking its own segments down that trie. Only
+the patterns the walk reaches are tested, each by the matcher a scan would have
+used, so the answer is the scan's answer: the same connections, in the same
+order.
+
+With one connection per tenant and one pattern each, in-memory nodes behind them
+(`deno task bench:routes`; Apple M2, Deno 2.9, medians of three runs):
+
+| patterns in the list                | 10  | 100 | 1,000 | 5,000 | 20,000 |
+| ----------------------------------- | --- | --- | ----- | ----- | ------ |
+| find one URI's connection, scanning | 0.4 | 3.2 | 47    | 223   | 1,086  |
+| find one URI's connection, indexed  | —   | 0.4 | 0.4   | 0.5   | 0.4    |
+| `read` of one url                   | 1.0 | 1.1 | 1.1   | 1.1   | 2.5    |
+| `receive` of one output             | 3.0 | 3.1 | 2.6   | 2.7   | 2.5    |
+| build the index, once per list      | —   | 36  | 340   | 1,730 | 9,690  |
+| memory the index holds, KB          | —   | 30  | 267   | 1,418 | 5,568  |
+
+Times are in microseconds. Before the index, `read` and `receive` at 5,000
+patterns took 273 µs and 919 µs; a `receive` scanned the list twice per output.
+
+What makes a pattern cheap or expensive to route:
+
+- **Literal segments narrow.** `mutable://app/org-0421/**` is looked at only for
+  URIs that begin `mutable://app/org-0421/`. Twenty thousand siblings that
+  differ in that segment cost one lookup between them. The more of a pattern
+  that is literal, the fewer URIs reach it.
+- **`*` narrows nothing where it stands**, but the segments around it still do:
+  `mutable://*/org-0421/**` and `*//app/org-0421/**` are found as fast as the
+  all-literal pattern — 0.3 µs among 5,000 of their kind.
+- **A pattern that many URIs fit is tested for each of them.** `**` is reached
+  by every URI, `mutable://**` by every `mutable://` one. A few such patterns
+  cost a few matcher calls per resolution. Thousands that all fit the same URIs
+  cost thousands — 5,000 connections that each declare `mutable://app/**` take
+  340 µs to collect for one URI, indexed or not — and on `receive`, thousands of
+  deliveries, which is the routing they ask for.
+- **A connection the rig cannot see into is asked every time.** That is any
+  connection not made by `connection()` — an object you assembled, a copy given
+  its own `accepts` — whose `accepts` may answer differently from one call to
+  the next. The rig calls it exactly when a scan would: for every URI on
+  `receive`, and on `read` and `observe` unless a connection listed earlier
+  already matched. Each one adds a call per resolution, and a list made only of
+  them is scanned as before: 5,000 of them cost 190 µs to 440 µs per URI.
+
+The index is built once per list and shared by lists that hold the same
+connections in the same order: the three verbs of a rig wired symmetrically, and
+any rig built later over those connections. Replacing routes means building a
+new rig. A new list gets its own index, a rig built earlier keeps routing by the
+list it was given, and a rig built per call picks up the shared index for the
+price of one pass over its list.
+
+A `connection()` is a value: its patterns do not change, and the index relies on
+that. Assigning a different `accepts` to a connection that a rig already routes
+through is not a way to re-route. The rig notices when a URI next reaches one of
+that connection's patterns, or when another rig is built over it, and asks the
+connection directly from then on — but not before. To change what a connection
+accepts, make a new one.
+
+`deno task bench:routes` times all of this on your machine.
+
 ## Hooks
 
 Hooks are synchronous pipelines that run inside operations. Frozen after init.
