@@ -22,7 +22,8 @@
   "tasks": {
     "check": "deno check mod.ts src/rig/mod.ts",
     "test": "deno test --allow-all src/",
-    "build:npm": "deno run -A scripts/build-npm.ts"
+    "build:npm": "deno run -A scripts/build-npm.ts",
+    "bench:routes": "deno run -A --v8-flags=--expose-gc tests/bench/route-resolution.ts"
   },
   "compilerOptions": {
     "strict": true,
