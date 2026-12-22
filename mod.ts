@@ -109,6 +109,11 @@ export type { Matcher } from "./src/match-pattern/match-pattern.ts";
 export { connection } from "./src/rig/connection.ts";
 export type { Connection, ConnectionOptions } from "./src/rig/connection.ts";
 
+// ── Settlement, on the sender's side ──
+
+export { confirm, sendAndConfirm } from "./src/confirm/confirm.ts";
+export type { Confirmation, ConfirmOptions } from "./src/confirm/confirm.ts";
+
 // ── Network primitives ──
 
 export { network } from "./src/network/network.ts";

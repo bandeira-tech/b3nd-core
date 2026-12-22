@@ -8,15 +8,11 @@ protocol-specific logic.
 
 ## The Rig
 
-The Rig wires clients, validation, and behavior into a single object that
-speaks the `ProtocolInterfaceNode` (PIN) interface.
+The Rig wires clients, validation, and behavior into a single object that speaks
+the `ProtocolInterfaceNode` (PIN) interface.
 
 ```typescript
-import {
-  connection,
-  FunctionalClient,
-  Rig,
-} from "@bandeira-tech/b3nd-core";
+import { connection, FunctionalClient, Rig } from "@bandeira-tech/b3nd-core";
 
 const store = new Map<string, unknown>();
 const client = new FunctionalClient({
@@ -44,14 +40,14 @@ profile?.[1]; // { name: "Alice" }
 
 ### Locators
 
-`read` and `observe` take locators — opaque addressing strings. The rig
-matches them against route patterns by segment-glob and hands them to the
-executing client unchanged. The framework defines no locator grammar; the
-client on the other end decides what it accepts (a bare uri, a uri plus
-request-time directives, a pattern with wildcards — its choice).
+`read` and `observe` take locators — opaque addressing strings. The rig matches
+them against route patterns by segment-glob and hands them to the executing
+client unchanged. The framework defines no locator grammar; the client on the
+other end decides what it accepts (a bare uri, a uri plus request-time
+directives, a pattern with wildcards — its choice).
 
-`receive` takes `Output[]` where the first element is a uri — the
-canonical resource identifier the payload is written under.
+`receive` takes `Output[]` where the first element is a uri — the canonical
+resource identifier the payload is written under.
 
 ### Errors and content
 
@@ -68,9 +64,8 @@ failure channel and no framework opinion on payload content:
 
 `observe` yields `readonly string[]` batches of uris that fired — INV-style.
 Default emission is one uri per yield; backends with cheap batching can
-coalesce. Which subscription locator matched is not surfaced (cheap to
-re-derive locally if you need that routing). Read each uri to learn its
-current state.
+coalesce. Which subscription locator matched is not surfaced (cheap to re-derive
+locally if you need that routing). Read each uri to learn its current state.
 
 ```typescript
 const ac = new AbortController();
@@ -80,14 +75,34 @@ for await (const uris of pin.observe(["mutable://app/**"], ac.signal)) {
 }
 ```
 
+### Settlement
+
+`receive` promises nothing about settlement: a sender can expect nothing of the
+receiving node by default. One that needs to know reads:
+
+```ts
+import { sendAndConfirm } from "@bandeira-tech/b3nd-core";
+
+const [seen] = await sendAndConfirm(node, [[uri, payload]], {
+  same: (sent, found) => (sent as Doc).rev === (found as Doc).rev, // the protocol says
+  withinMs: 2000,
+  everyMs: 50,
+});
+// seen.state: "settled" | "refused" | "unsettled" | "unknown"
+```
+
+It costs one `read` a try for the whole batch. `confirm` is the same look
+without sending, for a send whose own answer never came. A specialised node may
+promise more in a contract of its own.
+
 ### Connections
 
 Connections bind clients to locator patterns. The rig routes per operation:
 
 - **receive** — broadcast to every matching connection.
-- **read** — for each locator, the first connection that accepts wins.
-  **No fall-through, no aggregation.** Compose a memcache + shards
-  aggregator as its own client and route to that if you want layered storage.
+- **read** — for each locator, the first connection that accepts wins. **No
+  fall-through, no aggregation.** Compose a memcache + shards aggregator as its
+  own client and route to that if you want layered storage.
 - **observe** — locators are grouped by the first matching connection;
   per-connection streams are merged into one.
 
@@ -109,10 +124,10 @@ One grammar across `connection`, `observe`, and `reactions`:
 - `*` matches **exactly one non-empty segment** (no `/`),
 - `**` matches **zero or more remaining segments** (only as the last segment).
 
-If a reaction needs a segment value, extract it from the URI — patterns
-are bool-only, no captures. Patterns compile once: pure literals to `===`,
-`**`-prefix patterns to `String.startsWith`, anything with `*` to a
-cached `RegExp`. `:param` segments are rejected at compile time.
+If a reaction needs a segment value, extract it from the URI — patterns are
+bool-only, no captures. Patterns compile once: pure literals to `===`,
+`**`-prefix patterns to `String.startsWith`, anything with `*` to a cached
+`RegExp`. `:param` segments are rejected at compile time.
 
 ### Programs and Handlers
 
@@ -187,16 +202,16 @@ const stop = network(localRig, [
 
 ## Modules
 
-| Module             | What's in it                                                            |
-| ------------------ | ----------------------------------------------------------------------- |
-| `types`            | `ProtocolInterfaceNode`, `Output`, `B3ndError`, `Errors`, …             |
-| `encoding`         | Base64 / hex primitives                                                 |
-| `hash`             | SHA-256                                                                 |
-| `encrypt`          | Ed25519 signing, X25519 encryption, AES-GCM, PBKDF2                     |
-| `rig`              | Rig, Identity, connections, hooks, events, reactions                    |
-| `identity`         | `Identity` (re-export of `rig/identity`)                                |
-| `network`          | `network()`, `peer()`, flood, path-vector, tell-and-read                |
-| `client-console`   | Console output client (write-only, debug sink)                          |
+| Module           | What's in it                                                |
+| ---------------- | ----------------------------------------------------------- |
+| `types`          | `ProtocolInterfaceNode`, `Output`, `B3ndError`, `Errors`, … |
+| `encoding`       | Base64 / hex primitives                                     |
+| `hash`           | SHA-256                                                     |
+| `encrypt`        | Ed25519 signing, X25519 encryption, AES-GCM, PBKDF2         |
+| `rig`            | Rig, Identity, connections, hooks, events, reactions        |
+| `identity`       | `Identity` (re-export of `rig/identity`)                    |
+| `network`        | `network()`, `peer()`, flood, path-vector, tell-and-read    |
+| `client-console` | Console output client (write-only, debug sink)              |
 
 ## Subpath Exports
 
@@ -219,7 +234,11 @@ import { RecordingClient } from "@bandeira-tech/b3nd-core/testing"; // PIN test 
 
 ```typescript
 import { RecordingClient } from "@bandeira-tech/b3nd-core/testing";
-import type { RecordedCall, RecordedCallOf, RecordingClientFixtures } from "@bandeira-tech/b3nd-core/testing";
+import type {
+  RecordedCall,
+  RecordedCallOf,
+  RecordingClientFixtures,
+} from "@bandeira-tech/b3nd-core/testing";
 ```
 
 `RecordingClient` records every `receive`, `read`, `observe`, and `status` call
